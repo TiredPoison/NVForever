@@ -696,6 +696,9 @@ pub struct SkyState {
     /// The direct and ambient light in display values, as [`update_sky`] last wrote the lights
     /// (both lighting modes; [`DisplayLights`]).
     pub display_lights: DisplayLights,
+    /// The area's look on the lights (`area_look.rs`): what the ambient light, the direct light
+    /// and the sky's brightness are multiplied by, 1 each without one.
+    area_lights: [f32; 3],
 }
 
 /// An overriding weather region of the worldspace and its weathers.
@@ -923,6 +926,7 @@ impl SkyState {
             moonlight: None,
             cloud_upgrade: None,
             display_lights: DisplayLights::default(),
+            area_lights: [1.0; 3],
         })
     }
 
@@ -1782,7 +1786,18 @@ impl SkyState {
             return 1.0;
         }
         let v = self.cinematic().hdr.v[fnv_world::imagespace::HDR_LUM_RAMP_NO_TEX];
-        if v > 0.0 && v.is_finite() { v } else { 1.0 }
+        (if v > 0.0 && v.is_finite() { v } else { 1.0 }) * self.area_lights[2]
+    }
+
+    /// The area's look on the ambient light, the direct light and the sky's brightness.
+    pub fn area_lights(&self) -> [f32; 3] {
+        self.area_lights
+    }
+
+    /// Set the area's look on the lights (`area_look.rs`); the lights are worked out again.
+    pub fn set_area_lights(&mut self, lights: [f32; 3]) {
+        self.area_lights = lights;
+        self.changed = true;
     }
 
     /// Direction towards the sun, in Bevy's axes (also below the horizon).
@@ -3156,6 +3171,7 @@ pub fn update_sky(
         let shown = |v: [u8; 3]| v.map(|b| b as f32 / 255.0);
         ambient.color = crate::lights::display_ambient(shown(l.ambient));
         ambient.brightness = if preset_light.ambient == 1.0 { unit * INTERIOR_AMBIENT_SHARE } else { unit * INTERIOR_AMBIENT_SHARE * preset_light.ambient };
+        ambient.brightness *= sky.area_lights[0];
         (sky.display_lights.ambient_color, sky.display_lights.ambient_brightness) = (ambient.color, ambient.brightness);
         if let Ok((mut light, mut t)) = sun.single_mut() {
             let from = game_to_bevy().rotation * interior_light_from(l.directional_rotation_xy, l.directional_rotation_z);
@@ -3166,6 +3182,7 @@ pub fn update_sky(
             let gain = if physical { physical_directional_gain(true, false) } else { 1.0 };
             let base_display = PI * unit * l.directional_fade.clamp(0.0, 1.0) * INTERIOR_DIRECTIONAL_SHARE;
             let display = if preset_light.sun == 1.0 { base_display } else { base_display * preset_light.sun };
+            let display = display * sky.area_lights[1];
             light.illuminance = display * gain;
             if light.soft_shadow_size.is_some() {
                 light.soft_shadow_size = None;
@@ -3204,6 +3221,7 @@ pub fn update_sky(
     if let Ok((mut light, mut t)) = sun.single_mut() {
         let base_full = PI * unit * sky.sun_scale() * sun_mod;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
+        let full = full * sky.area_lights[1];
         aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult);
         // The display lighting's illuminance, whatever the mode (DisplayLights).
         sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full, moon_mult, false);
@@ -3315,6 +3333,7 @@ pub fn update_sky(
     let amb = sky.color(ColorType::Ambient);
     ambient.color = crate::lights::display_ambient([amb[0] + flash.x, amb[1] + flash.y, amb[2] + flash.z].map(crate::lights::linear_to_display));
     ambient.brightness = if preset_light.ambient == 1.0 { unit * AMBIENT_SHARE } else { unit * AMBIENT_SHARE * preset_light.ambient };
+    ambient.brightness *= sky.area_lights[0];
     (sky.display_lights.ambient_color, sky.display_lights.ambient_brightness) = (ambient.color, ambient.brightness);
 
     // No fog: the fog colour's alpha scales the whole effect, so zero turns it off.
@@ -3631,6 +3650,7 @@ mod tests {
             moonlight: None,
             cloud_upgrade: None,
             display_lights: DisplayLights::default(),
+            area_lights: [1.0; 3],
         };
         sky.place(Some(None), false);
         assert_eq!((sky.rolls, sky.pick), (0, SAVED), "the first look keeps the saved weather");
@@ -3708,6 +3728,7 @@ mod tests {
             moonlight: None,
             cloud_upgrade: None,
             display_lights: DisplayLights::default(),
+            area_lights: [1.0; 3],
         }
     }
 

@@ -185,6 +185,9 @@ pub struct Source {
     pub data: Option<GameData>,
     pub models: Arc<ModelCache>,
     pub params: PhysParams,
+    /// The world wants each reference's still collision as triangles too
+    /// (`fnv_phys::soup`, for `crate::audio_geometry`): made here, with the shapes.
+    pub soups: Option<fnv_phys::soup::SoupWant>,
 }
 
 /// One cell to prepare.
@@ -338,7 +341,8 @@ pub fn cell(src: &Source, job: &Job) -> Prepared {
         let t = Instant::now();
         out.surface = Surface::new(&block_of(&heights), job.surface);
         if let Some(s) = &out.surface {
-            out.terrain = Some(PreparedTerrain::from_surface(&src.params, (x, y), s));
+            let t = PreparedTerrain::from_surface(&src.params, (x, y), s);
+            out.terrain = Some(if src.soups.is_some() { t.with_soup(&src.params) } else { t });
         }
         times.shapes += ms_since(t);
     }
@@ -522,6 +526,10 @@ fn reference_unguarded(src: &Source, pl: &Placement, model: Option<&str>, times:
     let prepared = (!rc.objects.is_empty()).then(|| {
         let t = Instant::now();
         let p = PreparedRef::new(&src.params, &RefPose::from_placement(pl), &rc.objects).asleep();
+        let p = match &src.soups {
+            Some(want) => p.with_soup(&src.params, want),
+            None => p,
+        };
         times.shapes += ms_since(t);
         p
     });

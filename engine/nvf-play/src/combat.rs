@@ -2367,7 +2367,7 @@ fn shot_sound(sounds: &mut MessageWriter<PlaySound>, scaled: &mut MessageWriter<
             sounds.write(PlaySound { sound, at });
         }
         Some(gain) => {
-            scaled.write(ScaledSound { sound, at, gain });
+            scaled.write(ScaledSound { sound, at, gain, velocity: None });
         }
     }
 }
@@ -6466,6 +6466,7 @@ fn leave_space_shots(
     mut script: Option<ResMut<ScriptState>>,
     mut visuals: ResMut<ShotVisuals>,
     mut snap: Option<ResMut<crate::bullet_snap::BulletSnap>>,
+    mut ballistic: Option<ResMut<crate::ballistics_audio::BallisticAudio>>,
 ) {
     let (travelled, crossed) = (travel.read().count() > 0, swaps.read().count() > 0);
     if !travelled && !crossed {
@@ -6473,6 +6474,9 @@ fn leave_space_shots(
     }
     if let Some(s) = snap.as_deref_mut() {
         s.clear_tracking();
+    }
+    if let Some(b) = ballistic.as_deref_mut() {
+        b.clear_tracking();
     }
     // What only shows (splashes, a mine's blast still to show, a finished shot's fade) goes
     // whatever else flies: it would show at the place left's numbers in the place entered.
@@ -6573,7 +6577,7 @@ fn fly(
     anim: Res<WeaponAnim>,
     sfx: Option<Res<Sfx>>,
     mut effects: ShotEffects,
-    (mut dm, mut snap): (ResMut<crate::dismember::Dismemberment>, Option<ResMut<crate::bullet_snap::BulletSnap>>),
+    (mut dm, mut snap, mut ballistic): (ResMut<crate::dismember::Dismemberment>, Option<ResMut<crate::bullet_snap::BulletSnap>>, Option<ResMut<crate::ballistics_audio::BallisticAudio>>),
 ) {
     sync_condition_penalty(&mut c, script.as_deref());
     let dt = time.delta_secs();
@@ -6802,6 +6806,19 @@ fn fly(
                         });
                     }
                 }
+            }
+            // The stretch it flew, for its pass-by sound under the advanced renderer
+            // (`crate::ballistics_audio`): to where it stopped, so a shot that ends on
+            // something never passes what lies beyond.
+            if let Some(b) = ballistic.as_deref_mut().filter(|b| b.owns() && !at_once) {
+                let to = events
+                    .iter()
+                    .find_map(|e| match e {
+                        ProjEvent::Hit { point, .. } | ProjEvent::Explode { point, .. } | ProjEvent::Expired { point } => Some(*point),
+                        _ => None,
+                    })
+                    .unwrap_or(f.p.pos);
+                b.push(crate::ballistics_audio::Flown { id: f.id, from: before, to, speed: f.p.speed, projectile: f.proj, own: f.by.actor == FormId::PLAYER_REF, eligible: snap_eligible });
             }
             // Its way this frame, from the muzzle on the first, to where it stopped.
             let shot_segment = || {
@@ -7048,6 +7065,18 @@ fn fly(
             let len = vec::len(vec::sub(g.to, g.from));
             g.travelled += g.speed.max(1.0) * dt;
             let finished = g.travelled >= len;
+            if let Some(b) = ballistic.as_deref_mut().filter(|b| b.owns() && len > 1e-3) {
+                let dir = vec::scale(vec::sub(g.to, g.from), 1.0 / len);
+                b.push(crate::ballistics_audio::Flown {
+                    id: g.id,
+                    from: vec::add(g.from, vec::scale(dir, prev)),
+                    to: vec::add(g.from, vec::scale(dir, g.travelled.min(len))),
+                    speed: g.speed.max(1.0),
+                    projectile: g.proj,
+                    own: g.owner == FormId::PLAYER_REF,
+                    eligible: g.snap_eligible,
+                });
+            }
             if snap_active {
                 if let Some(s) = snap.as_deref_mut() {
                     let d = vec::sub(g.to, g.from);
@@ -7085,6 +7114,9 @@ fn fly(
     });
     if let Some(s) = snap.as_deref_mut().filter(|s| s.active()) {
         s.retain_active(|id| c.flying.iter().any(|f| f.id == id) || c.ghosts.iter().any(|g| g.id == id));
+    }
+    if let Some(b) = ballistic.as_deref_mut() {
+        b.retain_active(|id| c.flying.iter().any(|f| f.id == id) || c.ghosts.iter().any(|g| g.id == id));
     }
     visuals.flying.clear();
     visuals.flying.extend(c.flying.iter().filter(|f| f.shown).map(|f| ShotVisual { id: f.id, projectile: f.proj, owner: f.by.actor, pos: f.seen.at(f.p.pos, f.p.travelled), dir: f.dir, beam: None, travelled: f.p.travelled, strength: 1.0 }));
@@ -7449,6 +7481,7 @@ fn fly(
             w.base_damage = s.damage.round() as i32;
         }
         let chain = c.forms.chain(id, p.by.ammo);
+        let shot_projectile = chain.as_ref().and_then(|ch| ch.projectile);
         let effect_ids = chain.map(|ch| ch.ammo_effects).unwrap_or_default();
         let shooter = p.by.actor;
         c.marks.push(Mark::at(p.point, 0.3, MarkKind::Impact));
@@ -7485,7 +7518,11 @@ fn fly(
                 show_impact(s, script.as_deref(), &sim, ImpactFx { impact, shooter, point: p.point, normal: p.normal, dir: p.dir, actor: struck, no_spray: on_weapon, no_decal: stopped || on_weapon, splatter: false }, &mut effects.0, &mut effects.1);
             }
             let hit = p.actor.map(|a| a as u32).or(p.object.map(|o| o as u32));
-            effects.4.write(crate::world_sounds::log_impact(s, hit, p.actor.is_some(), p.material, material, impact));
+            let mut picked = crate::world_sounds::log_impact(s, hit, p.actor.is_some(), p.material, material, impact);
+            if p.actor.is_none() && !on_weapon {
+                picked.shot = Some(crate::world_sounds::ShotLanded { point: p.point, normal: p.normal, dir: p.dir, projectile: shot_projectile });
+            }
+            effects.4.write(picked);
         }
         // A harmless shot is seen and heard where it lands, and the OnHit and OnHitWith
         // blocks of what it hit run (`Game::harmless_hit`); it deals no damage and does

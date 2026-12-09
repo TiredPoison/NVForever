@@ -111,14 +111,15 @@ fn projectiles(
     sfx: Option<Res<Sfx>>,
     visuals: Res<ShotVisuals>,
     player: Option<Res<Player>>,
-    bullet_snap: Option<Res<nvf_play::bullet_snap::BulletSnap>>,
+    (bullet_snap, ballistic): (Option<Res<nvf_play::bullet_snap::BulletSnap>>, Option<Res<nvf_play::ballistics_audio::BallisticAudio>>),
     mut out: MessageWriter<SoundSource>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     let (Some(sfx), Some(player)) = (sfx, player) else { return };
     let st = &mut *st;
     let eye = player.eye();
-    let snap_replaces_whiz = bullet_snap.as_deref().is_some_and(nvf_play::bullet_snap::BulletSnap::active);
+    // So does the advanced renderer's own pass-by sound (`nvf_play::ballistics_audio`).
+    let snap_replaces_whiz = bullet_snap.as_deref().is_some_and(nvf_play::bullet_snap::BulletSnap::active) || ballistic.as_deref().is_some_and(nvf_play::ballistics_audio::BallisticAudio::owns);
     let mut now: HashSet<u64> = HashSet::new();
     for v in &visuals.flying {
         now.insert(v.id);
