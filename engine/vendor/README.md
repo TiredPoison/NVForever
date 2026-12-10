@@ -1155,8 +1155,8 @@ extension's numbers start at 100, above `StandardMaterial`'s.
 | 100 | `SkyLight` uniform | `light` |
 | 101 | the climate's sun texture | `sun_texture` |
 | 102 | its sampler | `sun_texture` |
-| 103 | the sun glare texture | `glare_texture` |
-| 104 | its sampler | `glare_texture` |
+| 103 | the sun glare texture (read with 102's sampler, #7094) | `glare_texture` |
+| 104 | free since #7094 (was the glare's sampler) | |
 | 105 | the packed atmosphere table, 256×96 `Rgba16Float` (transmittance and multiple scattering, #6125, `atmo_luts.rs`) | `atmo_lut` |
 | 106 | its sampler | `atmo_lut` |
 
@@ -1183,6 +1183,11 @@ From #6214's proposal, in landing order; #6125 and #6128 have landed (their numb
 the tables above), and #6204 carries only #6125's numbers, so it takes none of its own. The
 "today" column is what each pull request's diff uses; the next column is what it would take
 when it lands. These are proposals for those pull requests, not edits to them.
+
+The table is kept true by hand: the `slot_table` test catches a number used twice, not a
+row left behind. So a pull request that lands with a slot from this section, in the same
+change, moves its row's numbers into the tables above, takes its row out of this one and
+updates the "next free" numbers.
 
 | Pull request | What | Today | Takes | `FULLEST_VIEW_TEXTURES` after (plus the cube) |
 |---|---|---|---|---|
