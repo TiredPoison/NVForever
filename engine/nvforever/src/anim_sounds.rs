@@ -692,6 +692,7 @@ fn actor_keys(
     (mut out, mut by_actors): (MessageWriter<PlaySound>, MessageWriter<ActorSound>),
     mut loops: MessageWriter<SoundSource>,
     mut seen: Local<Vec<(Playing, f32)>>,
+    mut moved: Local<HashMap<Entity, Vec3>>,
 ) {
     let (Some(sfx), Some(player)) = (sfx, player) else { return };
     let s = &mut *s;
@@ -700,7 +701,9 @@ fn actor_keys(
     let dt = time.delta_secs();
     seen.clear();
     let listener = Vec3::from_array(player.feet);
-    let mut moved: HashMap<Entity, Vec3> = HashMap::new();
+    // Built here, then swapped with `s.last_pos` (the map's memory is
+    // reused; last frame's comes back to be cleared next frame).
+    moved.clear();
     for (e, bp, gt, rig, lo) in &actors {
         if crate::world::in_staged_place(&staged, e) {
             continue;
@@ -787,7 +790,7 @@ fn actor_keys(
     }
     s.last.retain(|(w, _, _), _| matches!(w, Who::Player(_)));
     s.last.extend(seen.drain(..));
-    s.last_pos = moved;
+    std::mem::swap(&mut s.last_pos, &mut *moved);
 }
 
 /// The sounds a creature lists, by reference (see the module notes); `None` for one
